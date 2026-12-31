@@ -1,0 +1,121 @@
+name: procureflow
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: procureflow-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-procureflow_root_2026}
+      MYSQL_DATABASE: procureflow
+      MYSQL_USER: procureflow
+      MYSQL_PASSWORD: ${DB_PASSWORD:-procureflow}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+      - --max-connections=200
+      # Required so the non-SUPER application user may create the audit append-only triggers
+      # when MySQL binary logging is enabled. This is safe for this local/demo deployment.
+      - --log-bin-trust-function-creators=1
+    ports:
+      - "${MYSQL_PORT:-3307}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    networks:
+      - procureflow-net
+
+  mock-payment:
+    build:
+      context: ./mock-payment
+    container_name: procureflow-mock-payment
+    restart: unless-stopped
+    environment:
+      PORT: 8090
+      MOCK_API_KEY: ${PAYMENT_GATEWAY_API_KEY:-procureflow-gateway-key}
+      PAYMENT_CALLBACK_SECRET: ${PAYMENT_CALLBACK_SECRET:-procureflow-callback-secret-change-me}
+      CORE_CALLBACK_URL: http://backend:8080/api/payments/callbacks/payment
+      CALLBACK_DELAY_MS: ${MOCK_CALLBACK_DELAY_MS:-1500}
+      CALLBACK_MAX_ATTEMPTS: ${MOCK_CALLBACK_MAX_ATTEMPTS:-5}
+      MOCK_DUPLICATE_DELIVERY: ${MOCK_DUPLICATE_DELIVERY:-false}
+    ports:
+      - "${MOCK_PAYMENT_PORT:-8090}:8090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8090/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    networks:
+      - procureflow-net
+
+  backend:
+    build:
+      context: ./backend
+    container_name: procureflow-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mock-payment:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/procureflow?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false&rewriteBatchedStatements=true
+      DB_USERNAME: procureflow
+      DB_PASSWORD: ${DB_PASSWORD:-procureflow}
+      JWT_SECRET: ${JWT_SECRET:-ProcureFlow-Dev-Secret-Change-Me-In-Production-2026!}
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-480}
+      SEED_ENABLED: ${SEED_ENABLED:-true}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8088,http://127.0.0.1:8088,http://localhost:5173,http://127.0.0.1:5173}
+      PAYMENT_GATEWAY_URL: http://mock-payment:8090
+      PAYMENT_GATEWAY_API_KEY: ${PAYMENT_GATEWAY_API_KEY:-procureflow-gateway-key}
+      PAYMENT_CALLBACK_SECRET: ${PAYMENT_CALLBACK_SECRET:-procureflow-callback-secret-change-me}
+      PAYMENT_CALLBACK_TOLERANCE_SECONDS: ${PAYMENT_CALLBACK_TOLERANCE_SECONDS:-300}
+      PAYMENT_MAX_ATTEMPTS: ${PAYMENT_MAX_ATTEMPTS:-3}
+      PAYMENT_RECONCILE_ENABLED: "true"
+      PAYMENT_RECONCILE_STALE_SECONDS: ${PAYMENT_RECONCILE_STALE_SECONDS:-6}
+      PAYMENT_RECONCILE_DELAY_MS: ${PAYMENT_RECONCILE_DELAY_MS:-3000}
+      TZ: Asia/Shanghai
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 8s
+      timeout: 5s
+      retries: 25
+      start_period: 40s
+    networks:
+      - procureflow-net
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: procureflow-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8088}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - procureflow-net
+
+volumes:
+  mysql_data:
+
+networks:
+  procureflow-net:
+    driver: bridge

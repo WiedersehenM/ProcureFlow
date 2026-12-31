@@ -1,0 +1,14 @@
+{
+  "name": "procureflow-mock-payment-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency mock corporate payment gateway with HMAC-SHA256 signed asynchronous callbacks",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node gateway.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

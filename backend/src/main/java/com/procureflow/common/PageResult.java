@@ -1,0 +1,11 @@
+package com.procureflow.common;
+
+import java.util.List;
+
+public record PageResult<T>(List<T> items, long total, int page, int size, long pages) {
+
+    public static <T> PageResult<T> of(List<T> items, long total, int page, int size) {
+        long pages = size == 0 ? 0 : (total + size - 1) / size;
+        return new PageResult<>(items, total, page, size, pages);
+    }
+}
